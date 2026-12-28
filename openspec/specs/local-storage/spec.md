@@ -119,8 +119,9 @@
 #### Scenario: mb_genre_id 语义
 
 - **WHEN** 某风格行的 mb_genre_id 为 NULL
-- **THEN** 表示该风格非 MB 风格库同步而来（历史手动标签或补全流程自动建档）
-- **AND** 该列仅作为来源标记，不参与专辑↔风格映射；风格库同步只补写空值，不改 name 与 id
+- **THEN** 表示该风格尚未关联 MusicBrainz 词表 UUID（历史手动标签、补全流程自动建档或补全后尚未同步）
+- **AND** 该列不参与专辑↔风格映射；用于来源标记与构建 MusicBrainz 风格释义页链接（见 `genre-musicbrainz-link` spec）
+- **AND** 写入路径（风格库同步、补全流程、手动编辑）只补写空值，SHALL NOT 覆盖已有非空值，也不改 name 与 id
 
 #### Scenario: 启动期合并重复风格行
 

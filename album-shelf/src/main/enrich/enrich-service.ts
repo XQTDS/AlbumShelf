@@ -18,6 +18,13 @@ interface IMbGenre {
   disambiguation: string
 }
 
+/** MusicBrainz 风格引用（名称 + 可选的风格 UUID） */
+export interface MbGenreRef {
+  name: string
+  /** MusicBrainz 风格 UUID；写入时用来自动填充 genre.mb_genre_id */
+  mbGenreId: string | null
+}
+
 /**
  * MusicBrainz 匹配结果
  */
@@ -30,8 +37,8 @@ export interface MbMatchResult {
   rating: number | null
   /** 评分人数 */
   ratingCount: number
-  /** 风格标签（来自 MusicBrainz 官方 genres 分类） */
-  genres: string[]
+  /** 风格标签（来自 MusicBrainz 官方 genres 分类，携带风格 UUID） */
+  genres: MbGenreRef[]
   /** 外部站点链接（RYM / Discogs / AllMusic / Last.fm / Wikipedia），来自 MB url-rels */
   externalLinks: ExternalLinks
   /** 首次发行日期（来自 MusicBrainz first-release-date，格式如 "YYYY-MM-DD"、"YYYY-MM"、"YYYY"） */
@@ -362,7 +369,10 @@ export class EnrichService {
         score: bestMatch.score,
         rating: rating?.value ?? null,
         ratingCount: rating?.['votes-count'] ?? 0,
-        genres: genres?.map((g) => g.name).filter(Boolean) ?? [],
+        genres:
+          genres
+            ?.map((g) => ({ name: g.name, mbGenreId: g.id ?? null }))
+            .filter((g) => g.name) ?? [],
         externalLinks,
         releaseDate: firstReleaseDate,
         artist: artistRegion,
@@ -799,10 +809,13 @@ export class EnrichService {
         ...this.buildRegionUpdate(album, artistRegion, artistResolveFailed)
       })
 
-      // 更新 Genre 关联（仅当专辑当前无风格时写入，保护手动编辑）
-      const genreNames = genres?.map((g) => g.name).filter(Boolean) ?? []
-      if (genreNames.length > 0) {
-        this.albumService.fillAlbumGenresIfEmpty(album.id, genreNames)
+      // 更新 Genre 关联（仅当专辑当前无风格时写入，保护手动编辑）；顺带写入 MB 风格 UUID
+      const genreRefs: MbGenreRef[] =
+        genres
+          ?.map((g) => ({ name: g.name, mbGenreId: g.id ?? null }))
+          .filter((g) => g.name) ?? []
+      if (genreRefs.length > 0) {
+        this.albumService.fillAlbumGenresIfEmpty(album.id, genreRefs)
       }
 
       // 外部链接：同 enrichAlbum，查到与否都写（空对象 = 已查询过）

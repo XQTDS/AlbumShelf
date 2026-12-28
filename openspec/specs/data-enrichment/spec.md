@@ -36,6 +36,12 @@
 - **WHEN** 用户在逐条确认弹窗中拒绝所有候选
 - **THEN** 系统 SHALL 标记该专辑 enriched_at 避免重复尝试
 
+#### Scenario: 补全写入风格时携带 MB 风格 UUID
+
+- **WHEN** 数据补全（精确匹配成功或模糊匹配确认）写入 MusicBrainz 风格标签
+- **THEN** 系统 SHALL 从 MB lookup 返回的 genre 对象中同时取得风格 UUID 并随风格标签一并传入写入
+- **AND** 新建的风格行 SHALL 直接写入该 UUID；已存在的风格行仅在 `mb_genre_id` 为空时补写，非空值 SHALL NOT 被覆盖
+
 #### Scenario: 匹配失败
 
 - **WHEN** MusicBrainz 精确匹配和模糊匹配均无结果，或 API 调用失败

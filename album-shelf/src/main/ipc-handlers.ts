@@ -203,6 +203,22 @@ export function registerIpcHandlers(): void {
   })
 
   /**
+   * 解析风格的 MusicBrainz 释义页链接。
+   * 无 mb_genre_id（未同步风格库 / 补全新建档 / 非 MB 风格）时 url 为 null。
+   */
+  ipcMain.handle('genre:musicbrainzUrl', async (_event, genreName: string) => {
+    try {
+      const mbGenreId = albumService.getGenreMusicBrainzId(genreName)
+      return {
+        success: true,
+        data: { url: mbGenreId ? `https://musicbrainz.org/genre/${mbGenreId}` : null }
+      }
+    } catch (error) {
+      return { success: false, error: (error as Error).message }
+    }
+  })
+
+  /**
    * 全量同步 MusicBrainz 风格库（仅增量写入，绝不改动已有专辑↔风格映射）。
    * 同步过程通过 genre:librarySyncProgress 推送进度。
    */
