@@ -418,6 +418,8 @@ interface AlbumShelfAPI {
   setAlbumGenres: (albumId: number, genres: string[]) => Promise<IpcResult>
   /** 全量风格库（手动分配风格时的编辑框候选，含尚未被使用的 MB 风格） */
   genreLibrary: () => Promise<IpcResult<string[]>>
+  /** 解析风格的 MusicBrainz 释义页链接（data.url 为 null = 未关联 MB 风格 UUID） */
+  genreMusicbrainzUrl: (genreName: string) => Promise<IpcResult<{ url: string | null }>>
   /** 全量同步 MusicBrainz 风格库（仅增量写入，不破坏已有专辑↔风格映射） */
   syncGenreLibrary: () => Promise<IpcResult<GenreLibrarySyncResult>>
   albumResync: (albumId: number) => Promise<IpcResult<{

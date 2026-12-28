@@ -91,6 +91,27 @@ export interface GenreLibraryEntry {
   mbGenreId: string
 }
 
+/** 专辑风格写入条目：携带可选的 MusicBrainz 风格 UUID（数据补全流程用） */
+export interface GenreInput {
+  name: string
+  /** MusicBrainz 风格 UUID；新建行写入，已有行仅在 mb_genre_id 为空时补写，非空不覆盖 */
+  mbGenreId?: string | null
+}
+
+/** 专辑风格写入入参：纯名称（手动编辑）或携带 UUID 的条目（补全流程） */
+export type GenreWriteInput = string | GenreInput
+
+/** MusicBrainz 风格 UUID 格式 */
+const MB_GENRE_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** 校验并规范化 MusicBrainz 风格 UUID；非法/缺失返回 null */
+function normalizeMbGenreId(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return MB_GENRE_UUID_RE.test(trimmed) ? trimmed : null
+}
+
 /** 风格库写入结果（仅统计，用于同步进度与完成提示） */
 export interface GenreLibraryWriteResult {
   /** 本次新增的风格行数 */
@@ -531,6 +552,26 @@ export class AlbumService {
   }
 
   /**
+   * 按归一化名称查风格的 MusicBrainz UUID（用于构建风格释义页链接）。
+   * 同组若存在多行，取第一条通过 UUID 校验的值；无记录或值非法时返回 null。
+   */
+  getGenreMusicBrainzId(genreName: string): string | null {
+    const targetKey = normalizeGenreKey(genreName)
+    if (!targetKey) return null
+
+    const rows = this.db
+      .prepare('SELECT name, mb_genre_id FROM genre')
+      .all() as { name: string; mb_genre_id: string | null }[]
+
+    for (const row of rows) {
+      if (normalizeGenreKey(row.name) !== targetKey) continue
+      const mbGenreId = normalizeMbGenreId(row.mb_genre_id)
+      if (mbGenreId) return mbGenreId
+    }
+    return null
+  }
+
+  /**
    * Get genre names that are actually attached to at least one album (在用风格)。
    * 供工具栏风格筛选建议使用：全量风格库里绝大多数尚未被使用，
    * 列进筛选建议只会筛出空结果。同步风格库之前，本方法与 getAllGenres 结果一致。
@@ -599,42 +640,61 @@ export class AlbumService {
    * 未命中才以归一化后的名字建档 —— 避免 MB 补全返回的小写名与本地大写行
    * （如 `impressionism` / `Impressionism`）各占一行。
    */
-  setAlbumGenres(albumId: number, genreNames: string[]): void {
-    const setGenres = this.db.transaction((names: string[]) => {
+  setAlbumGenres(albumId: number, genres: GenreWriteInput[]): void {
+    const setGenres = this.db.transaction((items: GenreWriteInput[]) => {
       // Remove existing associations
       this.db.prepare('DELETE FROM album_genre WHERE album_id = ?').run(albumId)
 
       // 归一化索引（2200 行规模，构建开销可忽略）；事务内重建，自动看到本批新建的行
-      const index = new Map<string, number>()
-      const rows = this.db.prepare('SELECT id, name FROM genre').all() as {
+      const index = new Map<string, { id: number; mbGenreId: string | null }>()
+      const rows = this.db
+        .prepare('SELECT id, name, mb_genre_id FROM genre')
+        .all() as {
         id: number
         name: string
+        mb_genre_id: string | null
       }[]
-      for (const row of rows) index.set(normalizeGenreKey(row.name), row.id)
+      for (const row of rows) {
+        index.set(normalizeGenreKey(row.name), {
+          id: row.id,
+          mbGenreId: normalizeMbGenreId(row.mb_genre_id)
+        })
+      }
 
-      const insertGenre = this.db.prepare('INSERT INTO genre (name) VALUES (?)')
+      const insertGenre = this.db.prepare(
+        'INSERT INTO genre (name, mb_genre_id) VALUES (?, ?)'
+      )
+      const fillMbGenreId = this.db.prepare(
+        'UPDATE genre SET mb_genre_id = ? WHERE id = ? AND mb_genre_id IS NULL'
+      )
       const insertLink = this.db.prepare(
         'INSERT OR IGNORE INTO album_genre (album_id, genre_id) VALUES (?, ?)'
       )
 
-      for (const raw of names) {
-        const name = normalizeGenreName(raw)
+      for (const raw of items) {
+        const entry: GenreInput = typeof raw === 'string' ? { name: raw } : raw
+        const name = normalizeGenreName(entry.name)
         if (!name) continue
 
+        const mbGenreId = normalizeMbGenreId(entry.mbGenreId)
         const key = normalizeGenreKey(name)
-        let genreId = index.get(key)
+        let genre = index.get(key)
 
-        if (genreId === undefined) {
-          const info = insertGenre.run(name)
-          genreId = info.lastInsertRowid as number
-          index.set(key, genreId)
+        if (genre === undefined) {
+          const info = insertGenre.run(name, mbGenreId)
+          genre = { id: info.lastInsertRowid as number, mbGenreId }
+          index.set(key, genre)
+        } else if (mbGenreId && !genre.mbGenreId) {
+          // 已有行只补空值，不覆盖同步路径写入的 UUID
+          fillMbGenreId.run(mbGenreId, genre.id)
+          genre.mbGenreId = mbGenreId
         }
 
-        insertLink.run(albumId, genreId)
+        insertLink.run(albumId, genre.id)
       }
     })
 
-    setGenres(genreNames)
+    setGenres(genres)
   }
 
   /**
@@ -642,9 +702,9 @@ export class AlbumService {
    * 供数据补全等自动流程使用；手动编辑请直接使用 setAlbumGenres。
    * @returns 是否实际写入
    */
-  fillAlbumGenresIfEmpty(albumId: number, genreNames: string[]): boolean {
+  fillAlbumGenresIfEmpty(albumId: number, genres: GenreWriteInput[]): boolean {
     if (this.getGenresForAlbum(albumId).length > 0) return false
-    this.setAlbumGenres(albumId, genreNames)
+    this.setAlbumGenres(albumId, genres)
     return true
   }
 

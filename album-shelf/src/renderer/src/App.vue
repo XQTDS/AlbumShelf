@@ -279,6 +279,7 @@
                     class="genre-tag clickable"
                     :class="{ selected: isGenreSelected(genre) }"
                     @click.stop="toggleGenre(genre)"
+                    @contextmenu.prevent.stop="openGenreMenu(genre, $event)"
                   >{{ genre }}</span>
                   <span v-if="album.genres.length > 3" class="genre-more">+{{ album.genres.length - 3 }}</span>
                 </div>
@@ -480,6 +481,7 @@
                         class="genre-tag clickable"
                         :class="{ selected: isGenreSelected(genre) }"
                         @click.stop="toggleGenre(genre)"
+                        @contextmenu.prevent.stop="openGenreMenu(genre, $event)"
                       >{{ genre }}</span>
                     </div>
                     <span v-else class="rating-na">—</span>
@@ -836,6 +838,16 @@
       @toggle-follow="handlePopoverToggleFollow"
       @filter="handlePopoverFilter"
     />
+
+    <!-- 风格标签右键菜单 -->
+    <GenreContextMenu
+      :visible="genreMenu.visible"
+      :genre="genreMenu.genre"
+      :x="genreMenu.x"
+      :y="genreMenu.y"
+      @close="closeGenreMenu"
+      @open-musicbrainz="handleGenreMenuOpenMusicBrainz"
+    />
   </div>
 </template>
 
@@ -853,6 +865,7 @@ import AboutModal from './AboutModal.vue'
 import PlayerBar from './PlayerBar.vue'
 import MediaIcon from './MediaIcon.vue'
 import ArtistActionPopover from './ArtistActionPopover.vue'
+import GenreContextMenu from './GenreContextMenu.vue'
 
 // ==================== 状态 ====================
 
@@ -1083,7 +1096,8 @@ function handleDetailKeydown(e: KeyboardEvent) {
     showGenreStatsModal.value ||
     showRegionStatsModal.value ||
     showAboutModal.value ||
-    artistPopover.visible
+    artistPopover.visible ||
+    genreMenu.visible
   ) {
     return
   }
@@ -2673,26 +2687,97 @@ async function loadFollowedArtists() {
   }
 }
 
+// ==================== 风格标签右键菜单 ====================
+
+/** 风格标签右键菜单状态 */
+const genreMenu = reactive({
+  visible: false,
+  genre: '',
+  x: 0,
+  y: 0
+})
+
+/** 打开风格标签右键菜单（记录鼠标位置并钳制到视口内） */
+function openGenreMenu(genre: string, event: MouseEvent) {
+  const x = Math.min(event.clientX, window.innerWidth - 280)
+  const y = Math.min(event.clientY, window.innerHeight - 110)
+  genreMenu.genre = genre
+  genreMenu.x = Math.max(8, x)
+  genreMenu.y = Math.max(8, y)
+  genreMenu.visible = true
+}
+
+function closeGenreMenu() {
+  genreMenu.visible = false
+}
+
+/** 右键菜单「在 MusicBrainz 查看」：解析链接并跳转；缺失 UUID 时先同步风格库再重试 */
+async function handleGenreMenuOpenMusicBrainz() {
+  const genre = genreMenu.genre
+  closeGenreMenu()
+
+  try {
+    const result = await window.api.genreMusicbrainzUrl(genre)
+    if (!result.success) {
+      showMessage(`解析风格链接失败：${result.error ?? '未知错误'}`, 'error')
+      return
+    }
+    if (result.data?.url) {
+      window.api.openExternal(result.data.url)
+      return
+    }
+
+    // 缺失 mb_genre_id（未同步过风格库 / 补全新建档 / 非 MB 风格）：同步一次后重试
+    if (genreLibrarySyncProgress.value) {
+      showMessage('风格库同步正在进行中，请稍后重试', 'info')
+      return
+    }
+    const synced = await handleGenreLibrarySync(
+      `风格「${genre}」暂未关联 MusicBrainz 词条，正在同步风格库...`
+    )
+    if (!synced) return
+
+    const retry = await window.api.genreMusicbrainzUrl(genre)
+    if (retry.success && retry.data?.url) {
+      window.api.openExternal(retry.data.url)
+    } else {
+      showMessage(`未能找到风格「${genre}」的 MusicBrainz 词条`, 'error')
+    }
+  } catch (error) {
+    showMessage(
+      `打开 MusicBrainz 失败：${error instanceof Error ? error.message : '未知错误'}`,
+      'error'
+    )
+  }
+}
+
 // ==================== MusicBrainz 风格库同步 ====================
 
 const genreLibrarySyncProgress = ref<{ current: number; total: number; added: number; existing: number } | null>(null)
 let removeGenreLibrarySyncProgressListener: (() => void) | null = null
 let removeMenuGenreLibrarySyncListener: (() => void) | null = null
 
-async function handleGenreLibrarySync() {
+/**
+ * 同步 MusicBrainz 全量风格库。
+ * @param initialMessage 开始同步时的提示文案（默认「正在同步 MusicBrainz 风格库...」）
+ * @returns 同步结果（含中止态）；已在进行中、请求失败或异常时返回 null
+ */
+async function handleGenreLibrarySync(
+  initialMessage = '正在同步 MusicBrainz 风格库...'
+) {
   if (genreLibrarySyncProgress.value) {
     showMessage('风格库同步正在进行中，请等待完成', 'info')
-    return
+    return null
   }
 
-  showMessage('正在同步 MusicBrainz 风格库...', 'info')
+  showMessage(initialMessage, 'info')
 
   try {
     const result = await window.api.syncGenreLibrary()
     if (!result.success || !result.data) {
       genreLibrarySyncProgress.value = null
       showMessage(`风格库同步失败：${result.error ?? '未知错误'}`, 'error')
-      return
+      return null
     }
 
     const data = result.data
@@ -2708,6 +2793,7 @@ async function handleGenreLibrarySync() {
         `风格库同步中止（${data.error ?? '网络错误'}）：已新增 ${data.added} 个、已存在 ${data.existing} 个，重新运行即可续上`,
         'error'
       )
+      return null
     } else if (data.added === 0) {
       showMessage(`风格库已是最新：共 ${data.total} 个风格，无新增`, 'info')
     } else {
@@ -2716,12 +2802,14 @@ async function handleGenreLibrarySync() {
         'success'
       )
     }
+    return data
   } catch (error) {
     genreLibrarySyncProgress.value = null
     showMessage(
       `风格库同步失败：${error instanceof Error ? error.message : '未知错误'}`,
       'error'
     )
+    return null
   }
 }
 
