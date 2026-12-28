@@ -2,10 +2,10 @@
   "comment": "mpv 捆绑清单：升级 mpv 时更新 tag/asset/sha256（与 zhongfly/mpv-winbuild release 的 sha256.txt 一致），并重跑 npm run fetch-mpv",
   "platform": "win32",
   "arch": "x64",
-  "tag": "2026-11-17-543a8c2c59",
-  "asset": "mpv-x86_64-20261117-git-543a8c2c59.7z",
-  "sha256": "485b2817c895bba48c37177c56f6a5ae8ff037e9971ab353e9e945997d29495e",
-  "expectedExeSize": 123317248,
-  "licenseUrl": "https://raw.githubusercontent.com/mpv-player/mpv/543a8c2c59/LICENSE.GPL",
+  "tag": "2026-12-28-ec8b33a694",
+  "asset": "mpv-x86_64-20261228-git-ec8b33a694.7z",
+  "sha256": "68cf4ce7f8e20f07e12c293618528cc5fcb04b2da43d26115c1a030beb3131cd",
+  "expectedExeSize": 125044224,
+  "licenseUrl": "https://raw.githubusercontent.com/mpv-player/mpv/ec8b33a694/LICENSE.GPL",
   "licenseSha256": null
 }
